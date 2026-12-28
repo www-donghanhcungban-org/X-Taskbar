@@ -169,7 +169,12 @@ fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
 fn saved_line() -> PathBuf {
-    util::data_dir().join("claude-status-backup.json")
+    backup_for(&claude_settings())
+}
+
+// The command runs in the Claude profile that installed it.
+fn backup_for(settings: &Path) -> PathBuf {
+    settings.with_extension("json.x-taskbar-status-backup")
 }
 fn read_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let p = claude_settings();
@@ -309,6 +314,28 @@ pub fn claude_line() {
 mod tests {
     use super::*;
     const OURS: &str = "C:/Apps/x-taskbar.exe --claude-statusline";
+
+    #[test]
+    fn claude_profiles_keep_separate_commands() {
+        let dir = std::env::temp_dir().join(format!("xt-profiles-{}", std::process::id()));
+        let mut profiles = vec![];
+        for name in ["first", "second"] {
+            let backup = backup_for(&dir.join(name).join("settings.json"));
+            let mut settings = Settings::new();
+            settings.insert("statusLine".into(), serde_json::json!({"command":name}));
+            save_line(&mut settings, OURS, &backup).unwrap();
+            profiles.push((name, backup, settings));
+        }
+        for (name, backup, mut settings) in profiles {
+            let record = read_backup(&backup).unwrap();
+            assert_eq!(record["previous"]["statusLine"]["command"], name);
+            assert!(restore_line(&mut settings, OURS, &backup).unwrap());
+            assert_eq!(line_of(&settings), Some(name));
+            std::fs::remove_file(&backup).unwrap();
+            std::fs::remove_dir(dir.join(name)).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn only_restore_an_unchanged_owned_line_with_a_valid_backup() {
