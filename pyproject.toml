@@ -1,9 +1,7 @@
 [tool.coverage.run]
 branch = true
-source = ["devqueue"]
+source = ["pack_vistas"]
 parallel = true
-# Three-line `python -m devqueue` entry point; its logic is `widget.main`.
-omit = ["devqueue/__main__.py"]
 
 [tool.coverage.report]
 show_missing = true

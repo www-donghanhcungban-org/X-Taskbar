@@ -2,7 +2,7 @@
 
 Các liên kết mở trang ảnh của tác giả trên Pexels. Ứng dụng không tải các ảnh này khi cài đặt hoặc khi đổi nền. Hãy xem [giấy phép Pexels](https://www.pexels.com/license/) và [điều khoản về hình nền](https://help.pexels.com/hc/en-us/articles/900005880463-What-are-the-Terms-and-Conditions/) trước khi sử dụng.
 
-[Danh sách 152 ảnh có sẵn trong ứng dụng](../devqueue/vistas/CREDITS.md)
+[Danh sách 152 ảnh có sẵn trong ứng dụng](../vistas/CREDITS.md)
 
 ## Cận cảnh · 4 ảnh
 
