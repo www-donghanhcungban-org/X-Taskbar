@@ -124,11 +124,8 @@ pub fn uninstall() -> Done {
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
-    if claude_undo().is_ok() {
-        // Both were only there to give the status line back.
-        for f in [earlier_line(), before_us(&claude_settings())] {
-            let _ = std::fs::remove_file(f);
-        }
+    if saved_line().try_exists().map_err(wrong)? {
+        claude_undo().map_err(wrong)?;
     }
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
@@ -171,13 +168,8 @@ const FLAG: &str = "--claude-statusline";
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
 }
-/// How the settings of Claude Code were before X-Taskbar first changed them.
-fn before_us(settings: &Path) -> PathBuf {
-    settings.with_extension("json.before-x-taskbar")
-}
-/// The status line the user had before, which keeps working.
-fn earlier_line() -> PathBuf {
-    util::data_dir().join("claude-line.txt")
+fn saved_line() -> PathBuf {
+    util::data_dir().join("claude-status-backup.json")
 }
 fn read_settings() -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let p = claude_settings();
@@ -199,57 +191,74 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
-/// Connected, and to a copy of X-Taskbar that is still there: whoever moves or deletes it can connect again.
-pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
-}
-/// Which copy of X-Taskbar a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
-fn copy(line: &str) -> Option<&Path> {
-    let before = line.split_once(FLAG)?.0.trim();
-    let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
-    (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
-}
-/// Called only when the user asks for it.
-pub fn claude_setup() -> Result<(), String> {
-    let mut m = read_settings()?;
-    let p = claude_settings();
-    if !p.parent().is_some_and(|d| d.is_dir()) {
-        return Err(tr("Claude Code was not found on this computer").into());
-    }
-    match line_of(&m) {
-        Some(c) if c.contains(FLAG) => {}
-        Some(c) => write_atomic(&earlier_line(), c.as_bytes()).map_err(|e| e.to_string())?,
-        None => {
-            let _ = std::fs::remove_file(earlier_line());
-        }
-    }
-    let copy = before_us(&p);
-    if p.exists() && !copy.exists() {
-        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
-    }
-    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
+type Settings = serde_json::Map<String, serde_json::Value>;
+
+fn our_command() -> String {
     let path = util::short_path(&exe()).replace('\\', "/");
     let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    format!("{path} {FLAG}")
+}
+
+pub fn claude_ready() -> bool {
+    read_settings().is_ok_and(|m| line_of(&m) == Some(our_command().as_str()))
+}
+
+fn save_line(m: &mut Settings, command: &str, backup: &Path) -> Result<(), String> {
+    if line_of(m) == Some(command) {
+        return Ok(());
+    }
+    let mut previous = Settings::new();
+    if let Some(value) = m.get("statusLine") {
+        previous.insert("statusLine".into(), value.clone());
+    }
     let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
     line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
+    line.insert("command".into(), command.into());
+    let record = serde_json::json!({"installed": line, "previous": previous});
+    write_atomic(backup, record.to_string().as_bytes()).map_err(|e| e.to_string())?;
     m.insert("statusLine".into(), line.into());
+    Ok(())
+}
+
+pub fn claude_setup() -> Result<(), String> {
+    let mut m = read_settings()?;
+    if !claude_settings().parent().is_some_and(|d| d.is_dir()) {
+        return Err(tr("Claude Code was not found on this computer").into());
+    }
+    save_line(&mut m, &our_command(), &saved_line())?;
     write_settings(m)
 }
-/// Give the user their own status line back, and forget what Claude Code told.
+
+fn read_backup(path: &Path) -> Result<Settings, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&data).map_err(|e| e.to_string())
+}
+
+fn restore_line(m: &mut Settings, command: &str, backup: &Path) -> Result<bool, String> {
+    if line_of(m) != Some(command) {
+        return Ok(false);
+    }
+    let record = read_backup(backup)?;
+    if record.get("installed") != m.get("statusLine") {
+        return Ok(false);
+    }
+    let previous = record.get("previous").and_then(|v| v.as_object()).ok_or_else(|| tr("This file cannot be read").to_string())?;
+    if let Some(old) = previous.get("statusLine") {
+        m.insert("statusLine".into(), old.clone());
+    } else {
+        m.shift_remove("statusLine");
+    }
+    Ok(true)
+}
+
 pub fn claude_undo() -> Result<(), String> {
     let _ = std::fs::remove_file(crate::jobs::claude_file());
     let mut m = read_settings()?;
-    if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
-        return Ok(());
+    if restore_line(&mut m, &our_command(), &saved_line())? {
+        write_settings(m)?;
+        let _ = std::fs::remove_file(saved_line());
     }
-    match std::fs::read_to_string(earlier_line()) {
-        Ok(c) => m["statusLine"]["command"] = c.into(),
-        Err(_) => {
-            m.shift_remove("statusLine");
-        }
-    }
-    write_settings(m)
+    Ok(())
 }
 
 /// Windows would look in its own folder first and find the `bash` of its Linux subsystem there.
@@ -272,7 +281,8 @@ pub fn claude_line() {
     if plan.is_some() {
         let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
     }
-    if let Ok(line) = std::fs::read_to_string(earlier_line()) {
+    let backup = read_backup(&saved_line()).unwrap_or_default();
+    if let Some(line) = backup.get("previous").and_then(|p| p.as_object()).and_then(line_of).filter(|l| !l.contains(FLAG)) {
         let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
         let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
         let mut c = Command::new(bash.unwrap_or("powershell.exe".into()));
@@ -297,21 +307,38 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
-    use std::path::Path;
+    use super::*;
+    const OURS: &str = "C:/Apps/x-taskbar.exe --claude-statusline";
 
     #[test]
-    fn knows_which_copy_a_status_line_runs() {
-        assert_eq!(copy("C:/Apps/x-taskbar.exe --claude-statusline"), Some(Path::new("C:/Apps/x-taskbar.exe")));
-        assert_eq!(copy("\"C:/My Apps/x-taskbar.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/x-taskbar.exe")));
-        for own in [
-            "bash -c 'C:/Apps/x-taskbar.exe --claude-statusline | head -1'",
-            "& \"C:/Apps/x-taskbar.exe\" --claude-statusline",
-            "C:/wrap.exe C:/Apps/x-taskbar.exe --claude-statusline",
-            "~/x-taskbar.exe --claude-statusline",
-            "ccusage statusline",
-        ] {
-            assert_eq!(copy(own), None, "{own}");
+    fn only_restore_an_unchanged_owned_line_with_a_valid_backup() {
+        let dir = std::env::temp_dir().join(format!("xt-status-{}", std::process::id()));
+        let path = dir.join("backup.json");
+        for old in [None, Some("C:/Apps/smooth.exe --claude-statusline"), Some("C:/Apps/x-taskbar.exe --claude-statusline | custom")] {
+            let mut m = Settings::new();
+            if let Some(cmd) = old {
+                m.insert("statusLine".into(), serde_json::json!({"type":"command","command":cmd,"padding":2}));
+            }
+            let original = m.clone();
+            assert!(!restore_line(&mut m, OURS, &path).unwrap());
+            assert_eq!(m, original);
+            save_line(&mut m, OURS, &path).unwrap();
+            save_line(&mut m, OURS, &path).unwrap();
+            let owned = m.clone();
+            m["statusLine"]["padding"] = 42.into();
+            assert!(!restore_line(&mut m, OURS, &path).unwrap());
+            m = owned.clone();
+            m.insert("other".into(), true.into());
+            assert!(restore_line(&mut m, OURS, &path).unwrap());
+            assert_eq!(m.get("statusLine"), original.get("statusLine"));
+            assert_eq!(m["other"], true);
+            m = owned.clone();
+            std::fs::write(&path, b"invalid").unwrap();
+            assert!(restore_line(&mut m, OURS, &path).is_err());
+            std::fs::remove_file(&path).unwrap();
+            assert!(restore_line(&mut m, OURS, &path).is_err());
+            assert_eq!(m, owned);
         }
+        std::fs::remove_dir(dir).unwrap();
     }
 }
