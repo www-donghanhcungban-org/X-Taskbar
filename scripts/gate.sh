@@ -121,7 +121,12 @@ lint_checks() {
 }
 
 project_checks() {
-  # Lệnh kiểm của DevQueue: unit test và test tiến trình (cùng lệnh với .github/workflows/tests.yml).
+  # Windows APIs require a native Windows runner. See windows.yml.
+  if [[ "$OSTYPE" == msys* ]]; then
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+  fi
   python3 -m unittest discover -s tests
 }
 
