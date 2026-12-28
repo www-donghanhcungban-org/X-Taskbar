@@ -118,7 +118,11 @@ pub fn processor_ghz() -> Option<f32> {
 
 fn mean_ghz(readings: impl Iterator<Item = u32>) -> Option<f32> {
     let (sum, count) = readings.filter(|&mhz| mhz > 0).fold((0u64, 0u32), |(sum, count), mhz| (sum + u64::from(mhz), count + 1));
-    (count > 0).then(|| sum as f32 / count as f32 / 1000.0)
+    if count == 0 {
+        None
+    } else {
+        Some(sum as f32 / count as f32 / 1000.0)
+    }
 }
 
 impl Sampler {

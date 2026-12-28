@@ -2,6 +2,13 @@
 
 Thanh tác vụ cho Windows 11 viết bằng Rust. Kéo từng cụm để sắp xếp ứng dụng, chuông thông báo và các chỉ số hệ thống. Giữ **Shift** khi kéo biểu tượng để di chuyển cả cụm.
 
+<p align="center">
+  <img src="docs/cpu.png" width="40%" alt="Bảng CPU có biểu đồ, xung nhịp và các tiến trình dùng CPU nhiều nhất">
+  <img src="docs/vistas.png" width="49.5%" alt="Chọn ảnh nền từ bộ Vistas 4K">
+</p>
+
+*Giao diện tiếng Việt với dữ liệu CPU minh hoạ.*
+
 ## Dùng thử
 
 Cần Rust stable 1.90 trở lên và công cụ biên dịch Windows. Chạy trong PowerShell tại thư mục dự án.
